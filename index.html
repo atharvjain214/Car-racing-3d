@@ -54,6 +54,10 @@
             <button id="grade-toggle" class="pill-btn glass active" type="button" title="Toggle movie color grade (G)" aria-pressed="true">
               <span class="dot"></span><span class="btn-label">MOVIE GRADE</span>
             </button>
+            <button id="mute-btn" class="icon-btn glass" type="button" title="Mute sound (M)" aria-label="Mute sound" aria-pressed="false">
+              <svg class="ico-sound" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 9.5v5h3.4l4.6 3.8V5.7L7.4 9.5H4Z" fill="currentColor"/><path d="M15.2 8.6a4.9 4.9 0 0 1 0 6.8M17.8 6.2a8.4 8.4 0 0 1 0 11.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+              <svg class="ico-mute" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 9.5v5h3.4l4.6 3.8V5.7L7.4 9.5H4Z" fill="currentColor"/><path d="m15.6 9.3 5 5.4m0-5.4-5 5.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+            </button>
             <button id="pause-btn" class="icon-btn glass" type="button" title="Pause (P)" aria-label="Pause race">
               <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor"/></svg>
             </button>
@@ -64,13 +68,20 @@
         <div id="countdown" class="countdown" aria-live="assertive"></div>
         <div id="wrong-way" class="wrong-way">WRONG WAY</div>
 
+        <div id="online-chip" class="online-chip glass hidden"><span class="live-dot"></span><span id="online-text">ONLINE</span></div>
+
+        <aside class="minimap glass" aria-label="Track map">
+          <canvas id="minimap-canvas" width="300" height="300"></canvas>
+          <div class="minimap-label"><span>NEON CITY</span><span>1.08 KM</span></div>
+        </aside>
+
         <div class="hud-bottom">
           <div class="controls-hint glass">
             <div class="hint-row"><kbd>W</kbd><span>THROTTLE</span></div>
             <div class="hint-row"><kbd>S</kbd><span>BRAKE / REVERSE</span></div>
             <div class="hint-row"><kbd>A</kbd><kbd>D</kbd><span>STEER</span></div>
             <div class="hint-row"><kbd>SPACE</kbd><span>HANDBRAKE DRIFT</span></div>
-            <div class="hint-row dim"><kbd>R</kbd><span>RAIN</span><kbd>G</kbd><span>GRADE</span><kbd>P</kbd><span>PAUSE</span><kbd>⌫</kbd><span>RESET CAR</span></div>
+            <div class="hint-row dim"><kbd>R</kbd><span>RAIN</span><kbd>G</kbd><span>GRADE</span><kbd>M</kbd><span>SOUND</span><kbd>P</kbd><span>PAUSE</span><kbd>⌫</kbd><span>RESET CAR</span></div>
           </div>
 
           <div class="speedo glass" id="speedo" aria-label="Speedometer">
@@ -148,9 +159,9 @@
       <!-- ============ INTRO ============ -->
       <section id="intro" class="overlay intro" aria-label="Race intro">
         <div class="intro-panel">
-          <div class="eyebrow"><span class="live-dot"></span> NEON CITY CIRCUIT <i>•</i> 3 LAPS <i>•</i> 2 CARS</div>
+          <div class="eyebrow"><span class="live-dot"></span> NEON CITY CIRCUIT <i>•</i> 3 LAPS <i>•</i> 4 CARS <i>•</i> ONLINE</div>
           <h1 class="hero-title"><span class="hero-line top">MIDNIGHT</span><span class="hero-line bottom">MILE</span></h1>
-          <p class="hero-copy">A rain-soaked street race through a city built entirely in code. Hunt the perfect line, pass your rival, and watch the wet tarmac turn to glass.</p>
+          <p class="hero-copy">A rain-soaked street race through a city built entirely in code. Pick one of four cars in the garage, hunt the perfect line, and watch the wet tarmac turn to glass. Race the rival or invite friends with a room code.</p>
 
           <div class="feature-grid" aria-label="Rendering features used in this game">
             <div class="feature-chip"><b>01</b><span>Instanced city</span></div>
@@ -167,6 +178,11 @@
               <span class="cta-text">START RACE</span>
               <span class="cta-arrow">→</span>
             </button>
+            <div class="intro-menu" aria-label="Setup">
+              <button id="garage-btn" class="pill-btn glass menu-btn" type="button" title="Choose your car and paint"><span class="dot"></span><span>GARAGE · <b id="garage-btn-car">FALCO V12</b></span></button>
+              <button id="online-btn" class="pill-btn glass menu-btn" type="button" title="Race with friends using a room code"><span class="dot"></span><span>RACE ONLINE</span></button>
+              <button id="intro-mute-btn" class="pill-btn glass menu-btn active" type="button" title="Sound on or off (M)" aria-pressed="true">SOUND ON</button>
+            </div>
             <div class="start-meta">
               <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows to drive</span>
               <span><kbd>SPACE</kbd> to drift</span>
@@ -190,7 +206,7 @@
             <button id="resume-btn" class="cta compact" type="button"><span class="cta-text">RESUME</span><span class="cta-arrow">→</span></button>
             <button id="restart-btn" class="ghost-btn" type="button">RESTART RACE</button>
           </div>
-          <div class="modal-keys"><span><kbd>P</kbd> resume</span><span><kbd>R</kbd> rain</span><span><kbd>G</kbd> grade</span></div>
+          <div class="modal-keys"><span><kbd>P</kbd> resume</span><span><kbd>R</kbd> rain</span><span><kbd>G</kbd> grade</span><span><kbd>M</kbd> sound</span></div>
         </div>
       </section>
 
@@ -222,6 +238,56 @@
             <button id="again-btn" class="cta compact" type="button"><span class="cta-text">RACE AGAIN</span><span class="cta-arrow">↻</span></button>
           </div>
           <div class="modal-keys"><span><kbd>ENTER</kbd> race again</span><span><kbd>R</kbd> rain</span><span><kbd>G</kbd> grade</span></div>
+        </div>
+      </section>
+
+      <!-- ============ GARAGE ============ -->
+      <section id="garage-overlay" class="overlay modal hidden" aria-label="Garage">
+        <div class="modal-panel glass-strong garage-panel">
+          <div class="eyebrow center">GARAGE</div>
+          <h2 class="modal-title small">PICK YOUR RIDE</h2>
+          <p class="modal-copy small">Four body styles, eight paints and different speed, grip and handling. The shapes follow real car classes with original 3D designs and no brand badges.</p>
+          <div id="car-list" class="car-list" role="radiogroup" aria-label="Car model"></div>
+          <div class="paint-row">
+            <span class="corner-label">PAINT</span>
+            <div id="paint-list" class="paint-list"></div>
+          </div>
+          <p id="car-blurb" class="modal-copy small"></p>
+          <div class="modal-actions">
+            <button id="garage-close-btn" class="cta compact" type="button"><span class="cta-text">DONE</span><span class="cta-arrow">→</span></button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ ONLINE ============ -->
+      <section id="online-overlay" class="overlay modal hidden" aria-label="Play online">
+        <div class="modal-panel glass-strong online-panel">
+          <div class="eyebrow center">PLAY WITH FRIENDS</div>
+          <h2 class="modal-title small">ONLINE RACE</h2>
+          <p class="modal-copy small">Create a room and send the 5-letter code to a friend, or enter a friend's code to join. Up to six racers in one room.</p>
+          <label class="field-label" for="racer-name">YOUR NAME</label>
+          <input id="racer-name" class="text-input" type="text" maxlength="12" placeholder="RACER" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+          <div class="online-row">
+            <button id="host-btn" class="cta compact" type="button"><span class="cta-text">CREATE ROOM</span><span class="cta-arrow">＋</span></button>
+            <div class="join-group">
+              <input id="join-code" class="text-input code-input" type="text" maxlength="5" placeholder="CODE" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Room code" />
+              <button id="join-btn" class="ghost-btn" type="button">JOIN ROOM</button>
+            </div>
+          </div>
+          <div id="online-status" class="online-status" role="status">NOT CONNECTED</div>
+          <div id="lobby-box" class="lobby-box hidden">
+            <div class="lobby-code-row">
+              <span class="corner-label">ROOM CODE</span>
+              <b id="lobby-code">-----</b>
+              <button id="copy-code-btn" class="mini-btn" type="button">COPY</button>
+            </div>
+            <ul id="lobby-list" class="lobby-list"></ul>
+            <p id="lobby-hint" class="lobby-hint"></p>
+          </div>
+          <div class="modal-actions">
+            <button id="online-close-btn" class="ghost-btn" type="button">CLOSE</button>
+            <button id="leave-room-btn" class="ghost-btn danger hidden" type="button">LEAVE ROOM</button>
+          </div>
         </div>
       </section>
 
