@@ -2,7 +2,7 @@
   "name": "midnight-mile",
   "version": "1.0.0",
   "private": true,
-  "description": "Midnight Mile — a neon, rain-soaked 3D street racing game built with Three.js, Vite and custom shaders.",
+  "description": "Midnight Mile — a neon, rain-soaked 3D street racing game with online room-code races, procedural Web Audio sound, a four-car garage and custom shaders.",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 3003",
@@ -10,6 +10,7 @@
     "preview": "vite preview --host 0.0.0.0 --port 3003"
   },
   "dependencies": {
+    "peerjs": "^1.5.5",
     "three": "^0.171.0"
   },
   "devDependencies": {
