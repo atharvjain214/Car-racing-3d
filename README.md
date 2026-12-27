@@ -7,7 +7,7 @@ A neon, rain-soaked 3D street racing game built with **Three.js**, **Vite** and 
 
 ## Play
 
-**Live demo:** _(Cloudflare Pages link added after deployment)_
+**Live demo:** [car-racing-3d.pages.dev](https://car-racing-3d.pages.dev/)
 
 ### Controls
 
