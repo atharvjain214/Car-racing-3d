@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#050611" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23ffb347'/%3E%3Cstop offset='1' stop-color='%23ff2d95'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='14' fill='%23070a16'/%3E%3Crect x='6' y='6' width='52' height='52' rx='12' fill='url(%23g)'/%3E%3Ctext x='32' y='43' font-family='Arial Black,Arial' font-size='28' font-weight='900' font-style='italic' text-anchor='middle' fill='%230a0c16'%3EMM%3C/text%3E%3C/svg%3E" />
+    <meta name="description" content="Midnight Mile — a rain-soaked 3D neon city street race with a procedural instanced city, PBR textures, planar reflections, emissive bloom, volumetric light and movie color grading." />
+    <title>Midnight Mile — Neon City Street Racing</title>
+  </head>
+  <body>
+    <div id="app">
+      <div id="stage" aria-label="3D racing game view"></div>
+
+      <div class="cinema-bars" aria-hidden="true"><span class="bar top"></span><span class="bar bottom"></span></div>
+
+      <!-- ============ HUD ============ -->
+      <div id="hud" class="hud">
+        <header class="hud-top">
+          <div class="brand-card glass">
+            <div class="brand-mark">MM</div>
+            <div class="brand-text">
+              <div class="brand-title">MIDNIGHT MILE</div>
+              <div class="brand-sub">NEON CITY CIRCUIT</div>
+            </div>
+          </div>
+
+          <div class="race-card glass" aria-label="Race status">
+            <div class="stat">
+              <span class="label">LAP</span>
+              <span class="value"><b id="lap-current">1</b><i>/3</i></span>
+            </div>
+            <span class="divider"></span>
+            <div class="stat">
+              <span class="label">POSITION</span>
+              <span class="value"><b id="pos-current">2</b><i id="pos-suffix">nd</i></span>
+            </div>
+            <span class="divider"></span>
+            <div class="stat">
+              <span class="label">RACE TIME</span>
+              <span class="value mono" id="race-time">00:00.00</span>
+            </div>
+            <span class="divider"></span>
+            <div class="stat">
+              <span class="label">BEST LAP</span>
+              <span class="value mono" id="best-lap">--:--.--</span>
+            </div>
+          </div>
+
+          <div class="quick-bar">
+            <button id="rain-toggle" class="pill-btn glass active" type="button" title="Toggle rain and mirror road (R)" aria-pressed="true">
+              <span class="dot"></span><span class="btn-label">RAIN</span>
+            </button>
+            <button id="grade-toggle" class="pill-btn glass active" type="button" title="Toggle movie color grade (G)" aria-pressed="true">
+              <span class="dot"></span><span class="btn-label">MOVIE GRADE</span>
+            </button>
+            <button id="pause-btn" class="icon-btn glass" type="button" title="Pause (P)" aria-label="Pause race">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor"/></svg>
+            </button>
+          </div>
+        </header>
+
+        <div id="toast" class="toast" role="status"></div>
+        <div id="countdown" class="countdown" aria-live="assertive"></div>
+        <div id="wrong-way" class="wrong-way">WRONG WAY</div>
+
+        <div class="hud-bottom">
+          <div class="controls-hint glass">
+            <div class="hint-row"><kbd>W</kbd><span>THROTTLE</span></div>
+            <div class="hint-row"><kbd>S</kbd><span>BRAKE / REVERSE</span></div>
+            <div class="hint-row"><kbd>A</kbd><kbd>D</kbd><span>STEER</span></div>
+            <div class="hint-row"><kbd>SPACE</kbd><span>HANDBRAKE DRIFT</span></div>
+            <div class="hint-row dim"><kbd>R</kbd><span>RAIN</span><kbd>G</kbd><span>GRADE</span><kbd>P</kbd><span>PAUSE</span><kbd>⌫</kbd><span>RESET CAR</span></div>
+          </div>
+
+          <div class="speedo glass" id="speedo" aria-label="Speedometer">
+            <svg class="speedo-svg" viewBox="0 0 260 260" aria-hidden="true">
+              <defs>
+                <linearGradient id="speedGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+                  <stop offset="0%" stop-color="#ffb347" />
+                  <stop offset="50%" stop-color="#ff6b35" />
+                  <stop offset="100%" stop-color="#ff2d95" />
+                </linearGradient>
+                <radialGradient id="dialGlass" cx="50%" cy="38%" r="70%">
+                  <stop offset="0%" stop-color="rgba(60,80,130,0.34)" />
+                  <stop offset="55%" stop-color="rgba(12,18,38,0.2)" />
+                  <stop offset="100%" stop-color="rgba(2,4,12,0.5)" />
+                </radialGradient>
+                <filter id="needleGlow" x="-60%" y="-60%" width="220%" height="220%">
+                  <feGaussianBlur stdDeviation="2.6" result="blur" />
+                  <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
+                </filter>
+                <filter id="arcGlow" x="-30%" y="-30%" width="160%" height="160%">
+                  <feGaussianBlur stdDeviation="3.2" result="blur" />
+                  <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
+                </filter>
+              </defs>
+
+              <circle cx="130" cy="130" r="126" class="dial-rim-outer" />
+              <circle cx="130" cy="130" r="121" class="dial-bg" />
+              <circle cx="130" cy="130" r="118" fill="url(#dialGlass)" />
+
+              <path id="speed-arc-bg" class="arc-bg" />
+              <path id="speed-arc" class="arc-fg" filter="url(#arcGlow)" />
+              <g id="speed-ticks"></g>
+
+              <circle cx="130" cy="130" r="73" class="dial-inner" />
+              <text x="130" y="174" text-anchor="middle" class="dial-caption">KM/H</text>
+
+              <g id="needle" class="needle" filter="url(#needleGlow)">
+                <line x1="130" y1="139" x2="130" y2="68" class="needle-tail" />
+                <line x1="130" y1="128" x2="130" y2="62" class="needle-main" />
+                <circle cx="130" cy="130" r="9" class="needle-cap" />
+                <circle cx="130" cy="130" r="4" class="needle-cap-inner" />
+              </g>
+            </svg>
+            <div class="speedo-topline">
+              <span class="speedo-badge">RPM</span>
+              <span class="speedo-rpm" id="rpm-value">0.0</span>
+            </div>
+            <div class="speedo-readout">
+              <span id="speed-value">000</span>
+            </div>
+            <div class="gear-box">
+              <span class="gear-label">GEAR</span>
+              <b id="gear-value">N</b>
+            </div>
+          </div>
+        </div>
+
+        <div id="touch-controls" class="touch-controls">
+          <div class="touch-cluster">
+            <button class="touch-btn" data-action="left" type="button" aria-label="Steer left">
+              <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path d="M15 5 8 12l7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button class="touch-btn" data-action="right" type="button" aria-label="Steer right">
+              <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path d="m9 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </div>
+          <button class="touch-btn drift" data-action="drift" type="button" aria-label="Handbrake drift">DRIFT</button>
+          <div class="touch-cluster">
+            <button class="touch-btn brake" data-action="brake" type="button" aria-label="Brake">BRAKE</button>
+            <button class="touch-btn gas" data-action="gas" type="button" aria-label="Throttle">GAS</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============ INTRO ============ -->
+      <section id="intro" class="overlay intro" aria-label="Race intro">
+        <div class="intro-panel">
+          <div class="eyebrow"><span class="live-dot"></span> NEON CITY CIRCUIT <i>•</i> 3 LAPS <i>•</i> 2 CARS</div>
+          <h1 class="hero-title"><span class="hero-line top">MIDNIGHT</span><span class="hero-line bottom">MILE</span></h1>
+          <p class="hero-copy">A rain-soaked street race through a city built entirely in code. Hunt the perfect line, pass your rival, and watch the wet tarmac turn to glass.</p>
+
+          <div class="feature-grid" aria-label="Rendering features used in this game">
+            <div class="feature-chip"><b>01</b><span>Instanced city</span></div>
+            <div class="feature-chip"><b>02</b><span>PBR rust &amp; brick</span></div>
+            <div class="feature-chip"><b>03</b><span>Mirror wet road</span></div>
+            <div class="feature-chip"><b>04</b><span>Emissive bloom</span></div>
+            <div class="feature-chip"><b>05</b><span>Volumetric beams</span></div>
+            <div class="feature-chip"><b>06</b><span>Movie color grade</span></div>
+          </div>
+
+          <div class="intro-actions">
+            <button id="start-btn" class="cta" type="button">
+              <span class="cta-glow"></span>
+              <span class="cta-text">START RACE</span>
+              <span class="cta-arrow">→</span>
+            </button>
+            <div class="start-meta">
+              <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / arrows to drive</span>
+              <span><kbd>SPACE</kbd> to drift</span>
+            </div>
+          </div>
+        </div>
+        <div class="intro-corner">
+          <span class="corner-label">ALL-TIME BEST LAP</span>
+          <span class="corner-time" id="intro-best">--:--.--</span>
+        </div>
+        <div class="intro-foot">TIP: brake before the corner, hit <kbd>SPACE</kbd> to swing the rear out, then get back on the gas.</div>
+      </section>
+
+      <!-- ============ PAUSE ============ -->
+      <section id="pause-overlay" class="overlay modal hidden" aria-label="Paused">
+        <div class="modal-panel glass-strong">
+          <div class="eyebrow center">RACE ON HOLD</div>
+          <h2 class="modal-title">PAUSED</h2>
+          <p class="modal-copy">Take a breath. The city will wait.</p>
+          <div class="modal-actions">
+            <button id="resume-btn" class="cta compact" type="button"><span class="cta-text">RESUME</span><span class="cta-arrow">→</span></button>
+            <button id="restart-btn" class="ghost-btn" type="button">RESTART RACE</button>
+          </div>
+          <div class="modal-keys"><span><kbd>P</kbd> resume</span><span><kbd>R</kbd> rain</span><span><kbd>G</kbd> grade</span></div>
+        </div>
+      </section>
+
+      <!-- ============ FINISH ============ -->
+      <section id="finish-overlay" class="overlay modal hidden" aria-label="Race results">
+        <div class="modal-panel glass-strong finish-panel">
+          <div class="eyebrow center">RACE COMPLETE</div>
+          <h2 class="modal-title" id="finish-title">YOU WIN</h2>
+          <p class="modal-copy" id="finish-copy">The city is yours tonight.</p>
+          <div class="result-grid">
+            <div class="result-cell">
+              <span class="label">POSITION</span>
+              <b id="finish-position">1ST</b>
+            </div>
+            <div class="result-cell">
+              <span class="label">TOTAL TIME</span>
+              <b id="finish-total" class="mono">00:00.00</b>
+            </div>
+            <div class="result-cell">
+              <span class="label">BEST LAP</span>
+              <b id="finish-best" class="mono">00:00.00</b>
+            </div>
+            <div class="result-cell">
+              <span class="label">TOP SPEED</span>
+              <b id="finish-top" class="mono">000 <small>KM/H</small></b>
+            </div>
+          </div>
+          <div class="modal-actions">
+            <button id="again-btn" class="cta compact" type="button"><span class="cta-text">RACE AGAIN</span><span class="cta-arrow">↻</span></button>
+          </div>
+          <div class="modal-keys"><span><kbd>ENTER</kbd> race again</span><span><kbd>R</kbd> rain</span><span><kbd>G</kbd> grade</span></div>
+        </div>
+      </section>
+
+      <div id="loading" class="loading">
+        <div class="loading-mark">MM</div>
+        <div class="loading-text">BUILDING THE CITY<span class="loading-dots">...</span></div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
