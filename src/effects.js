@@ -180,9 +180,9 @@ export function createRain(count = 2800) {
   const positions = new Float32Array(count * 3);
   const seeds = new Float32Array(count);
   for (let i = 0; i < count; i++) {
-    positions[i * 3 + 0] = (rng() * 2 - 1) * 34;
+    positions[i * 3 + 0] = (rng() * 34) - 34;
     positions[i * 3 + 1] = rng() * 26;
-    positions[i * 3 + 2] = (rng() * 2 - 1) * 34;
+    positions[i * 3 + 2] = (rng() * 34) - 34;
     seeds[i] = rng();
   }
   const geo = new THREE.BufferGeometry();
@@ -194,6 +194,7 @@ export function createRain(count = 2800) {
     uAmount: { value: 1 },
     uPixelRatio: { value: 1 },
     uCenter: { value: new THREE.Vector3() },
+    uLean: { value: 0.075 },
     uColor: { value: new THREE.Color().setRGB(0.48, 0.62, 0.9) },
   };
 
@@ -206,6 +207,7 @@ export function createRain(count = 2800) {
       uniform float uAmount;
       uniform float uPixelRatio;
       uniform vec3 uCenter;
+      uniform float uLean;
       varying float vFade;
 
       void main() {
@@ -213,7 +215,7 @@ export function createRain(count = 2800) {
         float speed = 28.0 + aSeed * 18.0;
         float y = mod(position.y - uTime * speed, span);
         vec3 p;
-        p.x = position.x + uCenter.x + (span - y) * 0.075;
+        p.x = position.x + uCenter.x + (span - y) * uLean;
         p.y = y;
         p.z = position.z + uCenter.z;
         vec4 mv = viewMatrix * vec4(p, 1.0);
@@ -263,6 +265,7 @@ export const GradeShader = {
     uTime: { value: 0 },
     uExposure: { value: 1.1 },
     uGrade: { value: 1.0 },
+    uFringe: { value: 0.0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -276,6 +279,7 @@ export const GradeShader = {
     uniform float uTime;
     uniform float uExposure;
     uniform float uGrade;
+    uniform float uFringe;
     varying vec2 vUv;
 
     vec3 acesFilmic(vec3 x) {
@@ -297,7 +301,13 @@ export const GradeShader = {
     }
 
     void main() {
-      vec3 hdr = texture2D(tDiffuse, vUv).rgb;
+      // lens color fringe: red and blue split gently, in the corners only
+      vec2 fringeDir = vUv - 0.5;
+      float fringeAmt = 0.003 * smoothstep(0.3, 0.82, length(fringeDir)) * uFringe;
+      vec3 hdr;
+      hdr.r = texture2D(tDiffuse, vUv + fringeDir * fringeAmt).r;
+      hdr.g = texture2D(tDiffuse, vUv).g;
+      hdr.b = texture2D(tDiffuse, vUv - fringeDir * fringeAmt).b;
       vec3 col = linearToSRGB(acesFilmic(hdr));
       vec3 plain = col;
 
