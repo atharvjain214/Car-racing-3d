@@ -129,6 +129,16 @@ export function createControls({ dom, audio, state, hud, actions }) {
     }
     if (e.repeat) return;
 
+    // LEVEL switch: keys 0..9 change the realism level live
+    if (code.startsWith('Digit') || code.startsWith('Numpad')) {
+      const digit = Number(code.slice(-1));
+      if (Number.isInteger(digit)) {
+        e.preventDefault();
+        actions.setLevel(digit);
+        return;
+      }
+    }
+
     if (code === 'KeyM') {
       e.preventDefault();
       hud.toggleMute();

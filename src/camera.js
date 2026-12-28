@@ -12,6 +12,11 @@ export function createChaseCamera({ camera, player, track, roadHalf, roadY, getS
     fov: 60,
   };
   let introOffset = false;
+  let shakeOn = false;
+
+  function setShake(on) {
+    shakeOn = Boolean(on);
+  }
 
   function setSize(w, h) {
     W = w;
@@ -109,11 +114,20 @@ export function createChaseCamera({ camera, player, track, roadHalf, roadY, getS
     camera.lookAt(cam.look);
 
     const speedNorm = clamp(Math.abs(player.vLong) / getSpec().topSpeed, 0, 1);
+
+    // LEVEL 8+: a very small camera shake at high speed, so the camera has weight
+    if (shakeOn && speedNorm > 0.35) {
+      const t = performance.now() / 1000;
+      const amp = (speedNorm - 0.35) * 0.05;
+      camera.position.x += Math.sin(t * 41.0) * amp;
+      camera.position.y += Math.sin(t * 33.0 + 1.3) * amp * 0.6;
+    }
+
     const targetFov = 60 + 13 * speedNorm;
     cam.fov += (targetFov - cam.fov) * (1 - Math.exp(-Math.max(dt, 0.0001) * 3.2));
     camera.fov = cam.fov;
     camera.updateProjectionMatrix();
   }
 
-  return { setSize, applyIntroProjection, clearIntroProjection, updateIntro, snap, update };
+  return { setSize, setShake, applyIntroProjection, clearIntroProjection, updateIntro, snap, update };
 }
