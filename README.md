@@ -1,6 +1,6 @@
 # Midnight Mile — Car Racing 3D
 
-A neon, rain-soaked 3D street racing game built with **Three.js**, **Vite** and hand-written shaders. Pick one of four cars, race the rival over three laps of the Neon City circuit, drift through the corners, toggle the weather, and race your friends online with a short room code. Every texture, car body and sound is generated in code — there are no image, model or audio files to upload.
+A neon, rain-soaked 3D street racing game built with **Three.js**, **Vite** and hand-written shaders. Pick one of four cars, race the rival over three laps of the Neon City circuit, drift through the corners, toggle the weather, switch the realism LEVEL from 0 to 9, and race your friends online with a short room code. Every texture, car body and sound is generated in code — there are no image, model or audio files to upload.
 
 ![Three.js](https://img.shields.io/badge/Three.js-r171-000000?logo=three.js&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-6-646CFF?logo=vite&logoColor=white)
@@ -20,6 +20,7 @@ A neon, rain-soaked 3D street racing game built with **Three.js**, **Vite** and 
 | `D` / `→` | Steer right |
 | `Space` | Handbrake drift |
 | `M` | Mute / unmute all sound |
+| `0` – `9` | Switch the realism LEVEL (0 = original look, 9 = full look) |
 | `R` | Toggle rain + mirror road |
 | `G` | Toggle movie color grade |
 | `P` / `Esc` | Pause / resume |
@@ -50,6 +51,23 @@ Touch controls appear automatically on phones and small screens.
 | **SAKURA SIX** | Boxy street tuner with GT wing (Japanese class) | 61.8 | 23.9 | 7.2 | 1.04 |
 
 The cars are original designs that follow real-world body classes. They do not use brand names, logos, badges or copied 3D models.
+
+## Realism LEVEL (0–9)
+
+Every visual upgrade sits behind one number, `LEVEL`, from 0 (the original look) to 9 (the full look). Press keys `0` to `9` to switch live, or call `__midnightMile.setLevel(n)`. The level is saved in `localStorage`. The world is generated from a fixed seed, so the same moment always gives the same picture.
+
+| LEVEL | Change |
+| --- | --- |
+| 0 | Original look: instanced city, PBR maps, wet mirror road, bloom, beams, film grade |
+| 1 | Instanced street parts (already in the base look) |
+| 2 | Procedural PBR maps (already in the base look) |
+| 3 | Cool key light that separates the cars from the street |
+| 4 | Ground truth ambient occlusion (GTAO) pass at half size |
+| 5 | Rain puddles and planar reflections (already in the base look) |
+| 6 | Stronger bloom on signs, windows, lamps and tail lights |
+| 7 | Thicker night mist and haze |
+| 8 | Small camera shake at speed and rain that leans more with speed |
+| 9 | Lens color fringe in the corners on top of the film grade |
 
 ## Race online
 
@@ -89,12 +107,17 @@ npm run preview   # preview the production build
 
 ```
 index.html            UI, HUD, overlays, garage + online panels
-src/main.js           renderer, post-processing, race logic, physics, camera, input, HUD and wiring
+src/main.js           renderer, post-processing, race logic, HUD and wiring
+src/levels.js         LEVEL 0-9 labels and clamping
 src/util.js           small helpers (time format, ordinal numbers, safe localStorage)
 src/speedo.js         speedometer dial builder
 src/minimap.js        live track minimap
 src/garage.js         garage car cards, stat bars and paint swatches
 src/online.js         online panel, lobby list, remote 3D cars and name tags
+src/camera.js         intro and chase camera with speed shake
+src/hud.js            HUD text, toasts, countdown, weather toggles and mute button
+src/controls.js       keyboard, touch and button wiring
+src/physics.js        player motion, AI rival, contact and position ranking
 src/track.js          closed circuit curve, samples, AI speed profile, ribbon meshes
 src/city.js           instanced city, windows, lamps, beams, signs, wet-road scene
 src/reflections.js    custom wet-asphalt planar reflection shader + Reflector setup
