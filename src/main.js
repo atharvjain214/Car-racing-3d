@@ -5,6 +5,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 import { Track, ROAD_HALF, ROAD_Y } from './track.js';
@@ -22,7 +23,9 @@ import { createHud } from './hud.js';
 import { createChaseCamera } from './camera.js';
 import { createPhysics } from './physics.js';
 import { createControls } from './controls.js';
+import { LEVELS, clampLevel, levelLabel } from './levels.js';
 import {
+  mulberry32,
   makeAsphaltTextures,
   makeNoiseTexture,
   makeCarPaintTextures,
@@ -32,9 +35,18 @@ import {
 } from './textures.js';
 
 /* ------------------------------------------------------------------ */
+/*  Fixed seed: the world is generated the same way on every load      */
+/* ------------------------------------------------------------------ */
+
+const WORLD_SEED = 20261228;
+const realRandom = Math.random;
+Math.random = mulberry32(WORLD_SEED);
+
+/* ------------------------------------------------------------------ */
 /*  Constants + helpers                                                */
 /* ------------------------------------------------------------------ */
 
+const LEVEL_KEY = 'midnight-mile-level';
 const TOTAL_LAPS = 3;
 const BEST_KEY = 'midnight-mile-best-lap';
 const CAR_KEY = 'midnight-mile-car';
@@ -220,6 +232,9 @@ const rain = createRain(2800);
 rain.uniforms.uPixelRatio.value = PIXEL_RATIO;
 scene.add(rain.points);
 
+// The world is built; gameplay and online codes use normal randomness again.
+Math.random = realRandom;
+
 const composer = new EffectComposer(renderer);
 composer.setPixelRatio(PIXEL_RATIO);
 composer.setSize(W, H);
@@ -230,6 +245,28 @@ composer.addPass(bloomPass);
 
 const gradePass = new ShaderPass(GradeShader);
 composer.addPass(gradePass);
+
+// LEVEL 4+: ground truth ambient occlusion, rendered at half size from the
+// depth and normal buffers.
+const gtaoPass = new GTAOPass(scene, camera, Math.round(W * 0.5), Math.round(H * 0.5));
+gtaoPass.output = GTAOPass.OUTPUT.Default;
+gtaoPass.blendIntensity = 0.85;
+gtaoPass.updateGtaoMaterial({
+  radius: 1.1,
+  distanceExponent: 1.6,
+  thickness: 1.2,
+  scale: 1.0,
+  samples: 12,
+  distanceFallOff: 1.0,
+  screenSpaceRadius: false,
+});
+let gtaoOn = false;
+
+// LEVEL 3+: one cool key light from above and behind, so the cars stand out
+// from the street behind them.
+const rimLight = new THREE.DirectionalLight(0x9fb6ff, 0);
+rimLight.position.set(-24, 34, -18);
+scene.add(rimLight);
 
 const speedo = buildSpeedometer(dom, { arcStart: ARC_START, arcEnd: ARC_END, max: SPEEDO_MAX });
 
@@ -258,6 +295,7 @@ const state = {
   toastUntil: 0,
   finishRevealAt: 0,
   finishShown: false,
+  level: clampLevel(loadStore(LEVEL_KEY) ?? 9),
   now: performance.now() / 1000,
   hudRpm: 0.95,
   hudGear: 'N',
@@ -383,12 +421,59 @@ const controls = createControls({
     pauseGame: () => pauseGame(),
     resumeGame: () => resumeGame(),
     resetCarOnTrack: () => resetCarOnTrack(),
+    setLevel: (n) => setLevel(n),
     openGarage: () => {
       renderGarage();
       hud.setOverlay(dom.garageOverlay, true);
     },
   },
 });
+
+/* ------------------------------------------------------------------ */
+/*  LEVEL 0..9: every visual upgrade sits behind one number            */
+/* ------------------------------------------------------------------ */
+
+function applyLevel(announce = true) {
+  const lv = state.level;
+
+  // 4: ambient occlusion pass
+  const wantGtao = lv >= 4;
+  if (wantGtao && !gtaoOn) {
+    composer.insertPass(gtaoPass, 1);
+    gtaoOn = true;
+  } else if (!wantGtao && gtaoOn) {
+    composer.removePass(gtaoPass);
+    gtaoOn = false;
+  }
+
+  // 3: cool key light
+  rimLight.intensity = lv >= 3 ? 0.85 : 0;
+
+  // 6: stronger emissive bloom
+  bloomPass.strength = lv >= 6 ? 0.62 : 0.46;
+  bloomPass.radius = lv >= 6 ? 0.72 : 0.62;
+
+  // 7: thicker night mist
+  scene.fog.density = lv >= 7 ? 0.0092 : 0.0068;
+
+  // 8: camera shake at speed, rain leans more with speed
+  chaseCam.setShake(lv >= 8);
+  rain.uniforms.uLean.value = lv >= 8 ? 0.11 : 0.075;
+
+  // 9: lens color fringe in the corners
+  gradePass.uniforms.uFringe.value = lv >= 9 ? 1 : 0;
+
+  if (announce) hud.showToast(levelLabel(lv), 1.8);
+}
+
+function setLevel(v) {
+  const lv = clampLevel(v);
+  const changed = lv !== state.level;
+  state.level = lv;
+  saveStore(LEVEL_KEY, lv);
+  applyLevel(true);
+  return changed;
+}
 
 /* ------------------------------------------------------------------ */
 /*  Garage (car + paint select)                                        */
@@ -676,6 +761,7 @@ function onResize() {
   const [rw, rh] = reflectionSize(W, H);
   city.resize(rw, rh);
   rain.uniforms.uPixelRatio.value = PIXEL_RATIO;
+  gtaoPass.setSize(Math.max(64, Math.round(W * PIXEL_RATIO * 0.5)), Math.max(64, Math.round(H * PIXEL_RATIO * 0.5)));
   chaseCam.setSize(W, H);
   if (state.mode === 'intro') chaseCam.applyIntroProjection();
   else {
@@ -694,6 +780,7 @@ window.addEventListener('orientationchange', () => setTimeout(onResize, 120));
 hud.setRain(true, false);
 hud.setGrade(true, false);
 hud.syncMuteUi();
+applyLevel(false);
 renderGarage();
 resetRaceObjects();
 dom.hud.classList.remove('active');
@@ -869,6 +956,14 @@ window.__midnightMile = {
   setPaint,
   audio,
   mp,
+  get level() {
+    return state.level;
+  },
+  setLevel,
+  levels: LEVELS,
+  get gtaoOn() {
+    return gtaoOn;
+  },
   get remotes() {
     return remotes;
   },
