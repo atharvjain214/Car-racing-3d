@@ -180,9 +180,9 @@ export function createRain(count = 2800) {
   const positions = new Float32Array(count * 3);
   const seeds = new Float32Array(count);
   for (let i = 0; i < count; i++) {
-    positions[i * 3 + 0] = (rng() * 34) - 34;
+    positions[i * 3 + 0] = (rng() * 2 - 1) * 34;
     positions[i * 3 + 1] = rng() * 26;
-    positions[i * 3 + 2] = (rng() * 34) - 34;
+    positions[i * 3 + 2] = (rng() * 2 - 1) * 34;
     seeds[i] = rng();
   }
   const geo = new THREE.BufferGeometry();
