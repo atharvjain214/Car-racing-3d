@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import './style.css';
+import './ui.css';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -10,6 +11,17 @@ import { Track, ROAD_HALF, ROAD_Y } from './track.js';
 import { buildCity } from './city.js';
 import { createCar } from './car.js';
 import { GradeShader, createRain } from './effects.js';
+import { CAR_SPECS, PAINTS, RIVAL_SETUP, findSpec, findPaint, carStatBars } from './cars.js';
+import { createAudio } from './audio.js';
+import { fmtTime, ordinal, loadStore, saveStore } from './util.js';
+import { buildSpeedometer } from './speedo.js';
+import { createMinimap } from './minimap.js';
+import { createGarage } from './garage.js';
+import { createOnline } from './online.js';
+import { createHud } from './hud.js';
+import { createChaseCamera } from './camera.js';
+import { createPhysics } from './physics.js';
+import { createControls } from './controls.js';
 import {
   makeAsphaltTextures,
   makeNoiseTexture,
@@ -24,42 +36,26 @@ import {
 /* ------------------------------------------------------------------ */
 
 const TOTAL_LAPS = 3;
-const MAX_SPEED = 62.0;
-const ENGINE_ACCEL = 23.5;
 const BEST_KEY = 'midnight-mile-best-lap';
+const CAR_KEY = 'midnight-mile-car';
+const PAINT_KEY = 'midnight-mile-paint';
+const NAME_KEY = 'midnight-mile-name';
 const ARC_START = -132;
 const ARC_END = 132;
 const GEAR_TOPS = [30, 58, 92, 130, 170, 250];
-const CONTROL_CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']);
 const SPEEDO_MAX = 260;
 
 const clamp = THREE.MathUtils.clamp;
 const $ = (id) => document.getElementById(id);
 
-function fmtTime(t) {
-  if (t === null || t === undefined || !Number.isFinite(t)) return '--:--.--';
-  const m = Math.floor(t / 60);
-  const s = Math.floor(t % 60);
-  const c = Math.floor((t * 100) % 100);
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(c).padStart(2, '0')}`;
-}
-
 function loadBestLap() {
-  try {
-    const v = parseFloat(localStorage.getItem(BEST_KEY));
-    if (Number.isFinite(v) && v > 8 && v < 900) return v;
-  } catch {
-    /* storage can be blocked in private windows */
-  }
+  const v = parseFloat(loadStore(BEST_KEY));
+  if (Number.isFinite(v) && v > 8 && v < 900) return v;
   return null;
 }
 
 function saveBestLap(v) {
-  try {
-    localStorage.setItem(BEST_KEY, String(v));
-  } catch {
-    /* ignore */
-  }
+  saveStore(BEST_KEY, v);
 }
 
 const dom = {
@@ -82,6 +78,7 @@ const dom = {
   loading: $('loading'),
   rainToggle: $('rain-toggle'),
   gradeToggle: $('grade-toggle'),
+  muteBtn: $('mute-btn'),
   pauseBtn: $('pause-btn'),
   toast: $('toast'),
   countdown: $('countdown'),
@@ -98,6 +95,34 @@ const dom = {
   speedArcBg: $('speed-arc-bg'),
   speedTicks: $('speed-ticks'),
   needle: $('needle'),
+  minimapCanvas: $('minimap-canvas'),
+  onlineChip: $('online-chip'),
+  onlineChipText: $('online-text'),
+  // intro secondary actions
+  garageBtn: $('garage-btn'),
+  garageBtnCar: $('garage-btn-car'),
+  onlineBtn: $('online-btn'),
+  introMuteBtn: $('intro-mute-btn'),
+  // garage modal
+  garageOverlay: $('garage-overlay'),
+  garageCloseBtn: $('garage-close-btn'),
+  carList: $('car-list'),
+  paintList: $('paint-list'),
+  carBlurb: $('car-blurb'),
+  // online modal
+  onlineOverlay: $('online-overlay'),
+  onlineCloseBtn: $('online-close-btn'),
+  hostBtn: $('host-btn'),
+  joinBtn: $('join-btn'),
+  joinCode: $('join-code'),
+  racerName: $('racer-name'),
+  onlineStatus: $('online-status'),
+  lobbyBox: $('lobby-box'),
+  lobbyCode: $('lobby-code'),
+  lobbyList: $('lobby-list'),
+  lobbyHint: $('lobby-hint'),
+  copyCodeBtn: $('copy-code-btn'),
+  leaveRoomBtn: $('leave-room-btn'),
 };
 
 /* ------------------------------------------------------------------ */
@@ -122,6 +147,7 @@ const camera = new THREE.PerspectiveCamera(60, W / H, 0.1, 1400);
 camera.position.set(40, 4, 116);
 
 const track = new Track();
+const minimap = createMinimap(dom.minimapCanvas, track);
 
 const asphalt = makeAsphaltTextures(31);
 const noiseMap = makeNoiseTexture(77);
@@ -146,31 +172,49 @@ const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 pmrem.dispose();
 
 const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-const playerPaints = makeCarPaintTextures('#b52b18', 5);
-const rivalPaints = makeCarPaintTextures('#137fd0', 21);
-for (const set of [playerPaints, rivalPaints]) {
+
+/* ---- car builds: paint sets are generated once per colour and cached -- */
+const paintCache = new Map();
+function getPaintSet(paintId) {
+  const paint = findPaint(paintId);
+  if (paintCache.has(paint.id)) return paintCache.get(paint.id);
+  const set = makeCarPaintTextures(paint.hex, paint.seed);
   for (const t of Object.values(set)) t.anisotropy = maxAniso;
+  paintCache.set(paint.id, set);
+  return set;
 }
 
-const playerCar = createCar({
-  paints: playerPaints,
-  envMap: envTex,
-  glowTex,
-  shadowTex,
-  poolTex,
-  rimColor: 0xffc98a,
-  name: 'player-car',
-});
-const rivalCar = createCar({
-  paints: rivalPaints,
-  envMap: envTex,
-  glowTex,
-  shadowTex,
-  poolTex,
-  rimColor: 0xa9ceff,
-  name: 'rival-car',
-});
+function buildCar(spec, paintId, name) {
+  const paint = findPaint(paintId);
+  return createCar({
+    spec,
+    paints: getPaintSet(paint.id),
+    envMap: envTex,
+    glowTex,
+    shadowTex,
+    poolTex,
+    rimColor: paint.rim,
+    name,
+  });
+}
+
+function disposeObject(root) {
+  root.traverse((o) => {
+    if (o.geometry) o.geometry.dispose();
+    const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+    for (const m of mats) m.dispose();
+  });
+}
+
+let selectedCarId = findSpec(loadStore(CAR_KEY) || '').id;
+let selectedPaintId = loadStore(PAINT_KEY) || findSpec(selectedCarId).defaultPaint;
+if (!PAINTS.some((p) => p.id === selectedPaintId)) selectedPaintId = findSpec(selectedCarId).defaultPaint;
+
+let playerCar = buildCar(findSpec(selectedCarId), selectedPaintId, 'player-car');
+let rivalCar = buildCar(findSpec(RIVAL_SETUP.specId), RIVAL_SETUP.paintId, 'rival-car');
 scene.add(playerCar.root, rivalCar.root);
+
+const audio = createAudio();
 
 const rain = createRain(2800);
 rain.uniforms.uPixelRatio.value = PIXEL_RATIO;
@@ -187,60 +231,7 @@ composer.addPass(bloomPass);
 const gradePass = new ShaderPass(GradeShader);
 composer.addPass(gradePass);
 
-/* ------------------------------------------------------------------ */
-/*  Speedometer dial construction                                      */
-/* ------------------------------------------------------------------ */
-
-function polar(angleDeg, radius) {
-  const a = (angleDeg * Math.PI) / 180;
-  return [130 + Math.sin(a) * radius, 130 - Math.cos(a) * radius];
-}
-
-function arcPath(radius) {
-  const [sx, sy] = polar(ARC_START, radius);
-  const [ex, ey] = polar(ARC_END, radius);
-  return `M ${sx.toFixed(2)} ${sy.toFixed(2)} A ${radius} ${radius} 0 1 1 ${ex.toFixed(2)} ${ey.toFixed(2)}`;
-}
-
-let arcLength = 0;
-
-function buildSpeedometer() {
-  const d = arcPath(111);
-  dom.speedArcBg.setAttribute('d', d);
-  dom.speedArc.setAttribute('d', d);
-  dom.speedArcBg.style.strokeDasharray = 'none';
-  arcLength = dom.speedArc.getTotalLength();
-  dom.speedArc.style.strokeDasharray = `${arcLength}`;
-  dom.speedArc.style.strokeDashoffset = `${arcLength}`;
-
-  const ns = 'http://www.w3.org/2000/svg';
-  for (let v = 0; v <= SPEEDO_MAX; v += 10) {
-    const ang = ARC_START + (v / SPEEDO_MAX) * (ARC_END - ARC_START);
-    const major = v % 20 === 0;
-    const [x1, y1] = polar(ang, major ? 107 : 103.5);
-    const [x2, y2] = polar(ang, major ? 95 : 99.5);
-    const line = document.createElementNS(ns, 'line');
-    line.setAttribute('x1', x1.toFixed(2));
-    line.setAttribute('y1', y1.toFixed(2));
-    line.setAttribute('x2', x2.toFixed(2));
-    line.setAttribute('y2', y2.toFixed(2));
-    line.setAttribute('class', major ? 'tick-major' : 'tick-minor');
-    dom.speedTicks.appendChild(line);
-
-    if (major) {
-      const [lx, ly] = polar(ang, 81);
-      const text = document.createElementNS(ns, 'text');
-      text.setAttribute('x', lx.toFixed(2));
-      text.setAttribute('y', ly.toFixed(2));
-      text.setAttribute('class', v >= 220 ? 'tick-label red' : 'tick-label');
-      text.textContent = String(v);
-      dom.speedTicks.appendChild(text);
-    }
-  }
-  dom.needle.setAttribute('transform', `rotate(${ARC_START} 130 130)`);
-}
-
-buildSpeedometer();
+const speedo = buildSpeedometer(dom, { arcStart: ARC_START, arcEnd: ARC_END, max: SPEEDO_MAX });
 
 /* ------------------------------------------------------------------ */
 /*  Race state                                                         */
@@ -268,6 +259,8 @@ const state = {
   finishRevealAt: 0,
   finishShown: false,
   now: performance.now() / 1000,
+  hudRpm: 0.95,
+  hudGear: 'N',
 };
 
 function makeRacer(root) {
@@ -307,273 +300,129 @@ const rival = makeRacer(rivalCar.root);
 state.player = player;
 state.rival = rival;
 
-/* ------------------------------------------------------------------ */
-/*  Input                                                              */
-/* ------------------------------------------------------------------ */
+const hud = createHud({
+  dom,
+  state,
+  player,
+  audio,
+  speedo,
+  totalLaps: TOTAL_LAPS,
+  arcStart: ARC_START,
+  arcEnd: ARC_END,
+  speedoMax: SPEEDO_MAX,
+  gearTops: GEAR_TOPS,
+  clamp,
+});
 
-const keys = new Set();
-const touch = { left: false, right: false, gas: false, brake: false, drift: false };
+let remotes = new Map();
 
-function readInput() {
-  return {
-    throttle: keys.has('KeyW') || keys.has('ArrowUp') || touch.gas ? 1 : 0,
-    brake: keys.has('KeyS') || keys.has('ArrowDown') || touch.brake ? 1 : 0,
-    steer:
-      (keys.has('KeyD') || keys.has('ArrowRight') || touch.right ? 1 : 0) -
-      (keys.has('KeyA') || keys.has('ArrowLeft') || touch.left ? 1 : 0),
-    handbrake: keys.has('Space') || touch.drift,
-  };
-}
+const physics = createPhysics({
+  track,
+  state,
+  player,
+  rival,
+  getRemotes: () => remotes,
+  roadHalf: ROAD_HALF,
+  roadY: ROAD_Y,
+  totalLaps: TOTAL_LAPS,
+  getSpec: () => findSpec(selectedCarId),
+  showToast: hud.showToast,
+});
 
-function resetTouch() {
-  for (const k of Object.keys(touch)) touch[k] = false;
-  document.querySelectorAll('.touch-btn.pressed').forEach((b) => b.classList.remove('pressed'));
-}
+const garage = createGarage({
+  dom,
+  carSpecs: CAR_SPECS,
+  paints: PAINTS,
+  findSpec,
+  findPaint,
+  carStatBars,
+  onSelectCar: (id) => setCar(id),
+  onSelectPaint: (id) => setPaint(id),
+});
 
-document.querySelectorAll('.touch-btn').forEach((btn) => {
-  const action = btn.dataset.action;
-  const set = (on, e) => {
-    if (e && e.cancelable) e.preventDefault();
-    touch[action] = on;
-    btn.classList.toggle('pressed', on);
-  };
-  btn.addEventListener('pointerdown', (e) => {
-    try {
-      btn.setPointerCapture(e.pointerId);
-    } catch {
-      /* not fatal */
-    }
-    set(true, e);
-  });
-  btn.addEventListener('pointerup', (e) => set(false, e));
-  btn.addEventListener('pointercancel', (e) => set(false, e));
-  btn.addEventListener('lostpointercapture', () => set(false));
-  btn.addEventListener('contextmenu', (e) => e.preventDefault());
+const online = createOnline({
+  dom,
+  scene,
+  track,
+  roadHalf: ROAD_HALF,
+  roadY: ROAD_Y,
+  findSpec,
+  findPaint,
+  paints: PAINTS,
+  buildCar,
+  disposeObject,
+  loadName: () => loadStore(NAME_KEY) || '',
+  saveName: (n) => saveStore(NAME_KEY, n),
+  getSelection: () => ({ car: selectedCarId, paint: selectedPaintId }),
+  getMode: () => state.mode,
+  onRemoteStart: () => startRace(false),
+  onRoomClosed: (reason) => {
+    if (reason === 'host') hud.showToast('HOST LEFT · ROOM CLOSED', 2.6);
+    if (state.mode === 'racing') state.position = physics.rankOfYou();
+  },
+});
+remotes = online.remotes;
+const mp = online.mp;
+
+const chaseCam = createChaseCamera({
+  camera,
+  player,
+  track,
+  roadHalf: ROAD_HALF,
+  roadY: ROAD_Y,
+  getSpec: () => findSpec(selectedCarId),
+});
+
+const controls = createControls({
+  dom,
+  audio,
+  state,
+  hud,
+  actions: {
+    startRace: () => startRace(),
+    pauseGame: () => pauseGame(),
+    resumeGame: () => resumeGame(),
+    resetCarOnTrack: () => resetCarOnTrack(),
+    openGarage: () => {
+      renderGarage();
+      hud.setOverlay(dom.garageOverlay, true);
+    },
+  },
 });
 
 /* ------------------------------------------------------------------ */
-/*  HUD / overlays                                                     */
+/*  Garage (car + paint select)                                        */
 /* ------------------------------------------------------------------ */
 
-function setText(el, value) {
-  if (el && el.__last !== value) {
-    el.textContent = value;
-    el.__last = value;
-  }
+function renderGarage() {
+  garage.render(selectedCarId, selectedPaintId);
 }
 
-function setOverlay(el, show) {
-  el.classList.toggle('hidden', !show);
+function applyPlayerCar() {
+  saveStore(CAR_KEY, selectedCarId);
+  saveStore(PAINT_KEY, selectedPaintId);
+  const fresh = buildCar(findSpec(selectedCarId), selectedPaintId, 'player-car');
+  scene.remove(playerCar.root);
+  disposeObject(playerCar.root);
+  playerCar = fresh;
+  scene.add(playerCar.root);
+  player.root = playerCar.root;
+  player.root.position.set(player.x, ROAD_Y, player.z);
+  player.root.rotation.y = player.yaw;
+  dom.garageBtnCar.textContent = findSpec(selectedCarId).name;
 }
 
-function showToast(text, duration = 2.6) {
-  dom.toast.textContent = text;
-  dom.toast.classList.add('show');
-  state.toastUntil = state.now + duration;
+function setCar(id) {
+  const spec = findSpec(id);
+  selectedCarId = spec.id;
+  applyPlayerCar();
+  renderGarage();
 }
 
-function hideToast() {
-  dom.toast.classList.remove('show');
-  state.toastUntil = 0;
-}
-
-function setCountdown(text, go, now) {
-  dom.countdown.textContent = text;
-  dom.countdown.classList.remove('show');
-  void dom.countdown.offsetWidth;
-  dom.countdown.classList.toggle('go', Boolean(go));
-  dom.countdown.classList.add('show');
-  state.countdownHideAt = go ? now + 0.95 : 0;
-}
-
-function hideCountdown() {
-  dom.countdown.classList.remove('show');
-  state.countdownHideAt = 0;
-}
-
-function updateBestLapText() {
-  const txt = fmtTime(state.bestLap);
-  setText(dom.bestLap, txt);
-  setText(dom.introBest, txt);
-}
-
-function setRain(on, announce = true) {
-  state.wetOn = on;
-  state.wetTarget = on ? 1 : 0;
-  dom.rainToggle.classList.toggle('active', on);
-  dom.rainToggle.setAttribute('aria-pressed', String(on));
-  if (announce) showToast(on ? 'RAIN ON · MIRROR TARMAC ACTIVE' : 'RAIN OFF · DRY TARMAC', 2.2);
-}
-
-function setGrade(on, announce = true) {
-  state.gradeOn = on;
-  state.gradeTarget = on ? 1 : 0;
-  dom.gradeToggle.classList.toggle('active', on);
-  dom.gradeToggle.setAttribute('aria-pressed', String(on));
-  if (announce) showToast(on ? 'MOVIE GRADE ON' : 'COLOR GRADE NEUTRAL', 2.0);
-}
-
-function setHudActive(on) {
-  dom.hud.classList.toggle('active', on);
-}
-
-function updateHud(dt) {
-  const p = player;
-  const racingLike = state.mode === 'racing' || state.mode === 'paused';
-  const targetSpeed = racingLike ? Math.abs(p.vLong) * 3.6 : 0;
-  const sdt = Math.max(dt, 0.0001);
-  state.displaySpeed += (targetSpeed - state.displaySpeed) * (1 - Math.exp(-sdt * 10));
-
-  const sv = clamp(state.displaySpeed, 0, SPEEDO_MAX);
-  const frac = sv / SPEEDO_MAX;
-  const angle = ARC_START + (ARC_END - ARC_START) * frac;
-  dom.needle.setAttribute('transform', `rotate(${angle.toFixed(2)} 130 130)`);
-  dom.speedArc.style.strokeDashoffset = `${arcLength * (1 - frac)}`;
-  dom.speedArc.style.opacity = frac < 0.004 ? '0' : '1';
-
-  setText(dom.speedValue, String(Math.round(sv)).padStart(3, '0'));
-
-  // gear + rpm readout
-  let gear = 'N';
-  let rpm = 0.9;
-  if (racingLike) {
-    const kmh = Math.abs(p.vLong) * 3.6;
-    if (kmh > 1.0) {
-      if (p.vLong < -0.3) {
-        gear = 'R';
-        rpm = 1.2 + Math.min(1, kmh / 45) * 3.2;
-      } else {
-        let g = 1;
-        while (g < 6 && kmh > GEAR_TOPS[g - 1]) g++;
-        const lower = g === 1 ? 0 : GEAR_TOPS[g - 2];
-        const gf = clamp((kmh - lower) / (GEAR_TOPS[g - 1] - lower), 0, 1);
-        rpm = 1.8 + gf * 5.2;
-        gear = String(g);
-      }
-    }
-  }
-  setText(dom.gearValue, gear);
-  setText(dom.rpmValue, rpm.toFixed(1));
-
-  // race numbers
-  const lapNow = state.mode === 'intro' || state.mode === 'countdown' ? 1 : Math.min(p.lapsDone + 1, TOTAL_LAPS);
-  setText(dom.lapCurrent, String(lapNow));
-
-  const pos = state.mode === 'finished' ? state.finalPosition : state.mode === 'intro' || state.mode === 'countdown' ? 2 : state.position;
-  setText(dom.posCurrent, String(pos));
-  setText(dom.posSuffix, pos === 1 ? 'st' : 'nd');
-
-  const timeShown = state.mode === 'intro' || state.mode === 'countdown' ? 0 : state.raceTime;
-  setText(dom.raceTime, fmtTime(timeShown));
-  setText(dom.bestLap, fmtTime(state.bestLap));
-}
-
-/* ------------------------------------------------------------------ */
-/*  Camera                                                             */
-/* ------------------------------------------------------------------ */
-
-const cam = {
-  pos: new THREE.Vector3(),
-  look: new THREE.Vector3(),
-  fov: 60,
-};
-let introOffset = false;
-
-function applyIntroProjection() {
-  camera.fov = 42;
-  camera.aspect = W / H;
-  if (W >= 960 && H >= 560) {
-    // Shift the hero car to the right so the intro copy has clean space.
-    const shift = W >= 1280 ? 0.15 : 0.2;
-    camera.setViewOffset(W, H, -Math.round(W * shift), 0, W, H);
-    camera.fov = 42;
-    camera.updateProjectionMatrix();
-    introOffset = true;
-  } else {
-    if (introOffset) {
-      camera.clearViewOffset();
-      introOffset = false;
-    }
-    camera.updateProjectionMatrix();
-  }
-}
-
-function clearIntroProjection() {
-  if (introOffset) {
-    camera.clearViewOffset();
-    introOffset = false;
-  }
-}
-
-function updateIntroCamera(time) {
-  const a = time * 0.105 + 0.58;
-  const r = 8.2;
-  const px = player.x;
-  const pz = player.z;
-  camera.position.set(
-    px + Math.cos(a) * r,
-    ROAD_Y + 2.0 + Math.sin(time * 0.27) * 0.3,
-    pz + Math.sin(a) * r
-  );
-  camera.lookAt(px + 0.5, ROAD_Y + 0.72, pz + 0.08);
-}
-
-/** Keep the chase camera inside the street canyon so buildings never block it. */
-function keepCameraOnRoad(pos) {
-  const nd = track.nearest(pos.x, pos.z);
-  const limit = ROAD_HALF - 0.55;
-  if (Math.abs(nd.lateral) > limit) {
-    const corr = Math.sign(nd.lateral) * limit - nd.lateral;
-    pos.x += nd.normal.x * corr;
-    pos.z += nd.normal.z * corr;
-  }
-}
-
-function desiredChase(outPos, outLook) {
-  const p = player;
-  const fx = Math.sin(p.yaw);
-  const fz = Math.cos(p.yaw);
-  const rx = Math.cos(p.yaw);
-  const rz = -Math.sin(p.yaw);
-  const speedNorm = clamp(Math.abs(p.vLong) / MAX_SPEED, 0, 1);
-  const back = 8.1 + speedNorm * 1.7;
-  const height = 3.15 + speedNorm * 0.4;
-  const side = p.steerVisual * 0.6;
-  outPos.set(p.x - fx * back + rx * side, ROAD_Y + height, p.z - fz * back + rz * side);
-  keepCameraOnRoad(outPos);
-  outLook.set(p.x + fx * (5.2 + speedNorm * 5.0), ROAD_Y + 0.98, p.z + fz * (5.2 + speedNorm * 5.0));
-}
-
-function snapChaseCamera() {
-  const dp = new THREE.Vector3();
-  const dl = new THREE.Vector3();
-  desiredChase(dp, dl);
-  cam.pos.copy(dp);
-  cam.look.copy(dl);
-  cam.fov = 60;
-  camera.position.copy(dp);
-  camera.fov = 60;
-  camera.lookAt(dl);
-  camera.updateProjectionMatrix();
-}
-
-function updateChaseCamera(dt) {
-  const dp = new THREE.Vector3();
-  const dl = new THREE.Vector3();
-  desiredChase(dp, dl);
-  const kp = 1 - Math.exp(-Math.max(dt, 0.0001) * 4.8);
-  const kl = 1 - Math.exp(-Math.max(dt, 0.0001) * 7.5);
-  cam.pos.lerp(dp, kp);
-  cam.look.lerp(dl, kl);
-  keepCameraOnRoad(cam.pos);
-  camera.position.copy(cam.pos);
-  camera.lookAt(cam.look);
-
-  const speedNorm = clamp(Math.abs(player.vLong) / MAX_SPEED, 0, 1);
-  const targetFov = 60 + 13 * speedNorm;
-  cam.fov += (targetFov - cam.fov) * (1 - Math.exp(-Math.max(dt, 0.0001) * 3.2));
-  camera.fov = cam.fov;
-  camera.updateProjectionMatrix();
+function setPaint(id) {
+  selectedPaintId = findPaint(id).id;
+  applyPlayerCar();
+  renderGarage();
 }
 
 /* ------------------------------------------------------------------ */
@@ -632,38 +481,44 @@ function resetRaceObjects() {
   state.finishRevealAt = 0;
   player.lapStartTime = 0;
   dom.wrongWay.classList.remove('show');
-  updateBestLapText();
-  updateHud(0.016);
+  hud.updateBestLapText();
+  hud.updateHud(0.016);
 }
 
-function startRace() {
-  keys.delete('Backspace');
-  resetTouch();
-  setOverlay(dom.intro, false);
-  setOverlay(dom.pauseOverlay, false);
-  setOverlay(dom.finishOverlay, false);
-  setHudActive(true);
-  clearIntroProjection();
-  hideToast();
-  hideCountdown();
+function startRace(broadcast = true) {
+  controls.keys.delete('Backspace');
+  controls.resetTouch();
+  audio.unlock();
+  hud.setOverlay(dom.intro, false);
+  hud.setOverlay(dom.pauseOverlay, false);
+  hud.setOverlay(dom.finishOverlay, false);
+  hud.setOverlay(dom.garageOverlay, false);
+  hud.setOverlay(dom.onlineOverlay, false);
+  hud.setHudActive(true);
+  chaseCam.clearIntroProjection();
+  hud.hideToast();
+  hud.hideCountdown();
   state.mode = 'countdown';
   resetRaceObjects();
+  online.resetPlacement();
   state.countdown = 3.0;
   state.countdownShown = 3;
   state.now = performance.now() / 1000;
   lastT = state.now;
-  setCountdown('3', false, state.now);
-  snapChaseCamera();
+  hud.setCountdown('3', false, state.now);
+  audio.countdownTone(false);
+  chaseCam.snap();
   renderer.domElement.focus({ preventScroll: true });
+  if (broadcast && mp.role === 'host') mp.broadcastStart();
 }
 
 function pauseGame() {
   if (state.mode !== 'racing' && state.mode !== 'countdown') return;
   state.pausedFrom = state.mode;
   state.mode = 'paused';
-  keys.clear();
-  resetTouch();
-  setOverlay(dom.pauseOverlay, true);
+  controls.keys.clear();
+  controls.resetTouch();
+  hud.setOverlay(dom.pauseOverlay, true);
 }
 
 function resumeGame() {
@@ -672,199 +527,8 @@ function resumeGame() {
   state.pausedFrom = null;
   state.now = performance.now() / 1000;
   lastT = state.now;
-  setOverlay(dom.pauseOverlay, false);
+  hud.setOverlay(dom.pauseOverlay, false);
   renderer.domElement.focus({ preventScroll: true });
-}
-
-function updatePlayerMotion(p, dt, input) {
-  let fx = Math.sin(p.yaw);
-  let fz = Math.cos(p.yaw);
-  let rx = Math.cos(p.yaw);
-  let rz = -Math.sin(p.yaw);
-  let vLong = p.vx * fx + p.vz * fz;
-  const vLat = p.vx * rx + p.vz * rz;
-  const startSpeed = Math.abs(vLong);
-  const handbrake = input.handbrake && startSpeed > 1.4;
-
-  // --- engine / brakes -------------------------------------------
-  let dv = 0;
-  if (input.throttle > 0) {
-    if (vLong < -0.3) {
-      dv += 27 * input.throttle;
-    } else {
-      const t = clamp(vLong / MAX_SPEED, 0, 1);
-      dv += ENGINE_ACCEL * (1 - t * 0.74) * input.throttle;
-    }
-  }
-  if (input.brake > 0) {
-    if (vLong > 0.35) dv -= 50 * input.brake;
-    else dv -= 13.5 * input.brake;
-  }
-  vLong += dv * dt;
-
-  const drag = 0.0008 * vLong * Math.abs(vLong) + 0.06 * vLong + 0.55 * Math.tanh(vLong * 2);
-  vLong -= drag * dt;
-
-  if (handbrake) {
-    const hb = 10.5 * dt;
-    if (Math.abs(vLong) <= hb) vLong = 0;
-    else vLong -= Math.sign(vLong) * hb;
-  }
-  if (input.throttle === 0 && input.brake === 0) {
-    const roll = 0.7 * dt;
-    if (Math.abs(vLong) <= roll) vLong = 0;
-    else vLong -= Math.sign(vLong) * roll;
-  }
-  vLong = clamp(vLong, -12.5, MAX_SPEED);
-
-  // --- steering ---------------------------------------------------
-  const sp = Math.abs(vLong);
-  const steerFactor = Math.min(1, sp / 7.0) * (1 - Math.min(1, sp / MAX_SPEED) * 0.44) * (handbrake ? 1.28 : 1.0);
-  const yawRate = input.steer * 2.15 * steerFactor * (vLong >= 0 ? 1 : -1);
-  p.yaw += yawRate * dt;
-
-  // --- keep world velocity so the rear can slide -----------------
-  let wx = fx * vLong + rx * vLat;
-  let wz = fz * vLong + rz * vLat;
-
-  fx = Math.sin(p.yaw);
-  fz = Math.cos(p.yaw);
-  rx = Math.cos(p.yaw);
-  rz = -Math.sin(p.yaw);
-  let nLong = wx * fx + wz * fz;
-  let nLat = wx * rx + wz * rz;
-  const grip = handbrake ? 1.3 : 7.0;
-  nLat *= Math.exp(-grip * dt);
-
-  p.vx = fx * nLong + rx * nLat;
-  p.vz = fz * nLong + rz * nLat;
-  p.x += p.vx * dt;
-  p.z += p.vz * dt;
-  p.vLong = nLong;
-  p.vLat = nLat;
-  p.speed = Math.abs(nLong);
-
-  // --- visuals ----------------------------------------------------
-  const steerVisTarget = clamp(input.steer * (0.35 + 0.11 * Math.min(1, sp / 32)), -0.46, 0.46);
-  p.steerVisual += (steerVisTarget - p.steerVisual) * Math.min(1, dt * 10);
-  p.steerInput = input.steer;
-  p.throttleVis += ((input.throttle > 0 ? 1 : 0) - p.throttleVis) * Math.min(1, dt * 8);
-  const brakeTarget = Math.max(input.brake, handbrake ? 0.7 : 0);
-  p.brakeVis += (brakeTarget - p.brakeVis) * Math.min(1, dt * 12);
-}
-
-function clampPlayerToTrack(p) {
-  const nd = track.nearest(p.x, p.z);
-  const limit = ROAD_HALF - 1.05;
-  if (Math.abs(nd.lateral) > limit) {
-    const target = Math.sign(nd.lateral) * limit;
-    const corr = target - nd.lateral;
-    p.x += nd.normal.x * corr;
-    p.z += nd.normal.z * corr;
-    p.vx *= 0.93;
-    p.vz *= 0.93;
-    return track.nearest(p.x, p.z);
-  }
-  return nd;
-}
-
-function updateRivalMotion(r, dt, raceTime) {
-  const L = track.length;
-  let target = track.aiSpeedAt(r.s + 6) * 0.985;
-
-  if (r.finished) {
-    target *= 0.6;
-  } else {
-    const playerProg = player.lapsDone * L + player.s;
-    const rivalProg = r.lapsDone * L + r.s;
-    const gap = playerProg - rivalProg; // positive = player is ahead
-    target *= 1 + clamp(gap / 1100, -0.035, 0.06);
-  }
-  if (r.blockedTimer > 0) target *= 0.86;
-
-  const rate = target > r.speed ? 8.5 : 18.0;
-  r.speed += clamp(target - r.speed, -rate * dt, rate * dt);
-  if (r.speed < 0) r.speed = 0;
-
-  const laneTarget = r.baseLane + Math.sin(r.s * 0.012 + 1.3) * 0.35;
-  r.lateral += clamp(laneTarget - r.lateral, -1.8 * dt, 1.8 * dt);
-
-  const oldS = r.s;
-  r.s = track.wrapS(r.s + r.speed * dt);
-  if (r.s < oldS && oldS > L * 0.65 && !r.finished) {
-    r.lapsDone++;
-    if (r.lapsDone >= TOTAL_LAPS) {
-      r.finished = true;
-      r.finishTime = raceTime;
-      if (state.mode === 'racing') showToast('RIVAL FINISHED · PUSH TO THE LINE', 3.0);
-    }
-  }
-
-  const fr = track.frameAt(r.s);
-  r.x = fr.x + fr.nx * r.lateral;
-  r.z = fr.z + fr.nz * r.lateral;
-  r.yaw = fr.yaw;
-  r.root.position.set(r.x, ROAD_Y, r.z);
-  r.root.rotation.y = r.yaw;
-
-  const ahead = track.frameAt(r.s + 5).yaw;
-  let dyaw = ahead - fr.yaw;
-  dyaw = Math.atan2(Math.sin(dyaw), Math.cos(dyaw));
-  const steerTarget = clamp(dyaw * 1.9, -0.4, 0.4);
-  r.steerVisual += (steerTarget - r.steerVisual) * Math.min(1, dt * 8);
-  r.throttleVis = target > r.speed ? 1 : 0.18;
-  const brakeT = r.speed > target + 0.9 ? 1 : 0;
-  r.brakeVis += (brakeT - r.brakeVis) * Math.min(1, dt * 10);
-  r.blockedTimer = Math.max(0, r.blockedTimer - dt);
-}
-
-function collideCars(p, r) {
-  const pf = { x: Math.sin(p.yaw), z: Math.cos(p.yaw) };
-  const rf = { x: Math.sin(r.yaw), z: Math.cos(r.yaw) };
-  const R = 1.92;
-  let best = 0;
-  let nx = 0;
-  let nz = 0;
-
-  for (const a of [-1.32, 0, 1.32]) {
-    for (const b of [-1.32, 0, 1.32]) {
-      const dx = p.x + pf.x * a - (r.x + rf.x * b);
-      const dz = p.z + pf.z * a - (r.z + rf.z * b);
-      const d = Math.hypot(dx, dz);
-      const pen = R - d;
-      if (pen > best) {
-        best = pen;
-        if (d > 0.0001) {
-          nx = dx / d;
-          nz = dz / d;
-        } else {
-          nx = -pf.x;
-          nz = -pf.z;
-        }
-      }
-    }
-  }
-  if (best <= 0) return;
-
-  p.x += nx * best;
-  p.z += nz * best;
-  const vn = p.vx * nx + p.vz * nz;
-  if (vn < 0) {
-    p.vx -= nx * vn * 0.55;
-    p.vz -= nz * vn * 0.55;
-  }
-  p.vx *= 0.92;
-  p.vz *= 0.92;
-  r.speed *= 0.93;
-  r.blockedTimer = 0.55;
-
-  // nudge the rival sideways so both cars can keep racing
-  const fr = track.frameAt(r.s);
-  const away = clamp(p.lateral - r.lateral, -1, 1);
-  r.lateral = clamp(r.lateral - away * Math.min(1, best) * 0.5, -ROAD_HALF + 1.25, ROAD_HALF - 1.25);
-  r.x = fr.x + fr.nx * r.lateral;
-  r.z = fr.z + fr.nz * r.lateral;
-  r.root.position.set(r.x, ROAD_Y, r.z);
 }
 
 function completePlayerLap(now) {
@@ -878,7 +542,7 @@ function completePlayerLap(now) {
     state.bestLap = lapTime;
     saveBestLap(lapTime);
   }
-  updateBestLapText();
+  hud.updateBestLapText();
 
   p.lapStartTime = state.raceTime;
   p.lapsDone++;
@@ -888,25 +552,24 @@ function completePlayerLap(now) {
     return;
   }
 
-  if (isAllTimeBest) showToast(`BEST LAP · ${fmtTime(lapTime)}`, 3.0);
-  else if (p.lapsDone === TOTAL_LAPS - 1) showToast(`FINAL LAP · ${fmtTime(lapTime)}`, 3.0);
-  else showToast(`LAP ${Math.floor(p.lapsDone + 1)} · ${fmtTime(lapTime)}`, 2.6);
+  if (isAllTimeBest) hud.showToast(`BEST LAP · ${fmtTime(lapTime)}`, 3.0);
+  else if (p.lapsDone === TOTAL_LAPS - 1) hud.showToast(`FINAL LAP · ${fmtTime(lapTime)}`, 3.0);
+  else hud.showToast(`LAP ${Math.floor(p.lapsDone + 1)} · ${fmtTime(lapTime)}`, 2.6);
 }
 
 function finishRace(now) {
   const p = player;
-  const r = rival;
   p.finished = true;
   p.finishTime = state.raceTime;
   state.mode = 'finished';
 
-  const rivalAhead = r.finished && (r.finishTime ?? Infinity) <= p.finishTime + 0.0001;
-  state.finalPosition = rivalAhead ? 2 : 1;
-  state.position = state.finalPosition;
+  const pos = physics.rankOfYou();
+  state.finalPosition = pos;
+  state.position = pos;
 
   dom.wrongWay.classList.remove('show');
-  hideCountdown();
-  hideToast();
+  hud.hideCountdown();
+  hud.hideToast();
 
   p.vx = 0;
   p.vz = 0;
@@ -915,16 +578,19 @@ function finishRace(now) {
   p.brakeVis = 1;
   p.throttleVis = 0;
 
-  setText(dom.finishTitle, state.finalPosition === 1 ? 'YOU WIN' : '2ND PLACE');
-  setText(
+  const suffix = ordinal(pos).toUpperCase();
+  hud.setText(dom.finishTitle, pos === 1 ? 'YOU WIN' : `${pos}${suffix} PLACE`);
+  hud.setText(
     dom.finishCopy,
-    state.finalPosition === 1
+    pos === 1
       ? 'Three clean laps through Neon City. The night is yours.'
-      : 'Your rival found the line first this time. Run it back and take the win.'
+      : pos === 2
+        ? 'Your rival found the line first this time. Run it back and take the win.'
+        : `You crossed the line in ${pos}${ordinal(pos)}. Run it back and take the win.`
   );
-  setText(dom.finishPosition, state.finalPosition === 1 ? '1ST' : '2ND');
-  setText(dom.finishTotal, fmtTime(state.raceTime));
-  setText(dom.finishBest, fmtTime(p.bestLapThisRace ?? state.bestLap));
+  hud.setText(dom.finishPosition, `${pos}${suffix}`);
+  hud.setText(dom.finishTotal, fmtTime(state.raceTime));
+  hud.setText(dom.finishBest, fmtTime(p.bestLapThisRace ?? state.bestLap));
   dom.finishTop.innerHTML = `${Math.round(state.topSpeed)} <small>KM/H</small>`;
 
   state.finishShown = false;
@@ -957,8 +623,8 @@ function resetCarOnTrack() {
   p.s = nd2.s;
   p.lateral = nd2.lateral;
   dom.wrongWay.classList.remove('show');
-  snapChaseCamera();
-  showToast('CAR RESET', 1.4);
+  chaseCam.snap();
+  hud.showToast('CAR RESET', 1.4);
 }
 
 function stepRace(dt, input, now) {
@@ -967,11 +633,11 @@ function stepRace(dt, input, now) {
   state.raceTime += dt;
   const prevIndex = p.prevIndex;
 
-  updatePlayerMotion(p, dt, input);
-  updateRivalMotion(r, dt, state.raceTime);
-  collideCars(p, r);
+  physics.updatePlayerMotion(p, dt, input);
+  physics.updateRivalMotion(r, dt, state.raceTime);
+  physics.collideCars(p, r);
 
-  const nd = clampPlayerToTrack(p);
+  const nd = physics.clampPlayerToTrack(p);
   p.nearest = nd;
   p.s = nd.s;
   p.lateral = nd.lateral;
@@ -993,94 +659,8 @@ function stepRace(dt, input, now) {
   if (crossed && !p.finished) completePlayerLap(now);
   p.prevIndex = nd.index;
 
-  if (state.mode === 'racing') {
-    if (r.finished) {
-      state.position = 2;
-    } else {
-      const pp = p.lapsDone * track.length + p.s;
-      const rp = r.lapsDone * track.length + r.s;
-      state.position = pp >= rp ? 1 : 2;
-    }
-  }
+  if (state.mode === 'racing') state.position = physics.rankOfYou();
 }
-
-/* ------------------------------------------------------------------ */
-/*  DOM events                                                         */
-/* ------------------------------------------------------------------ */
-
-dom.startBtn.addEventListener('click', (e) => {
-  e.currentTarget.blur();
-  startRace();
-});
-dom.againBtn.addEventListener('click', (e) => {
-  e.currentTarget.blur();
-  startRace();
-});
-dom.restartBtn.addEventListener('click', (e) => {
-  e.currentTarget.blur();
-  startRace();
-});
-dom.resumeBtn.addEventListener('click', (e) => {
-  e.currentTarget.blur();
-  resumeGame();
-});
-dom.rainToggle.addEventListener('click', (e) => {
-  e.currentTarget.blur();
-  setRain(!state.wetOn);
-});
-dom.gradeToggle.addEventListener('click', (e) => {
-  e.currentTarget.blur();
-  setGrade(!state.gradeOn);
-});
-dom.pauseBtn.addEventListener('click', (e) => {
-  e.currentTarget.blur();
-  if (state.mode === 'paused') resumeGame();
-  else pauseGame();
-});
-
-window.addEventListener('keydown', (e) => {
-  const code = e.code;
-  if (CONTROL_CODES.has(code)) {
-    e.preventDefault();
-    if (!e.repeat) keys.add(code);
-    return;
-  }
-  if (e.repeat) return;
-
-  if (code === 'KeyR') {
-    e.preventDefault();
-    setRain(!state.wetOn);
-  } else if (code === 'KeyG') {
-    e.preventDefault();
-    setGrade(!state.gradeOn);
-  } else if (code === 'KeyP' || code === 'Escape') {
-    if (state.mode === 'paused') resumeGame();
-    else if (state.mode === 'racing' || state.mode === 'countdown') pauseGame();
-  } else if (code === 'Enter') {
-    if (state.mode === 'intro' || state.mode === 'finished') {
-      e.preventDefault();
-      startRace();
-    }
-  } else if (code === 'Backspace') {
-    if (state.mode === 'racing') {
-      e.preventDefault();
-      resetCarOnTrack();
-    }
-  }
-});
-
-window.addEventListener('keyup', (e) => {
-  keys.delete(e.code);
-});
-
-window.addEventListener('blur', () => {
-  keys.clear();
-  resetTouch();
-});
-
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden && state.mode === 'racing') pauseGame();
-});
 
 /* ------------------------------------------------------------------ */
 /*  Resize                                                             */
@@ -1096,10 +676,10 @@ function onResize() {
   const [rw, rh] = reflectionSize(W, H);
   city.resize(rw, rh);
   rain.uniforms.uPixelRatio.value = PIXEL_RATIO;
-  camera.aspect = W / H;
-  if (state.mode === 'intro') applyIntroProjection();
+  chaseCam.setSize(W, H);
+  if (state.mode === 'intro') chaseCam.applyIntroProjection();
   else {
-    clearIntroProjection();
+    chaseCam.clearIntroProjection();
     camera.updateProjectionMatrix();
   }
 }
@@ -1111,17 +691,19 @@ window.addEventListener('orientationchange', () => setTimeout(onResize, 120));
 /*  Boot                                                               */
 /* ------------------------------------------------------------------ */
 
-for (const set of [playerPaints, rivalPaints]) {
-  for (const t of Object.values(set)) t.anisotropy = maxAniso;
-}
-setRain(true, false);
-setGrade(true, false);
+hud.setRain(true, false);
+hud.setGrade(true, false);
+hud.syncMuteUi();
+renderGarage();
 resetRaceObjects();
 dom.hud.classList.remove('active');
-setOverlay(dom.intro, true);
-setOverlay(dom.pauseOverlay, false);
-setOverlay(dom.finishOverlay, false);
-applyIntroProjection();
+hud.setOverlay(dom.intro, true);
+hud.setOverlay(dom.pauseOverlay, false);
+hud.setOverlay(dom.finishOverlay, false);
+hud.setOverlay(dom.garageOverlay, false);
+hud.setOverlay(dom.onlineOverlay, false);
+chaseCam.setSize(W, H);
+chaseCam.applyIntroProjection();
 onResize();
 
 let lastT = performance.now() / 1000;
@@ -1136,6 +718,8 @@ function frame(nowMs) {
   if (!(dt > 0)) dt = 0.016;
   if (dt > 1.0) dt = 1.0;
 
+  const frameInput = controls.readInput();
+
   // smooth weather + grade transitions
   state.wet += (state.wetTarget - state.wet) * (1 - Math.exp(-dt * 0.85));
   state.grade += (state.gradeTarget - state.grade) * (1 - Math.exp(-dt * 6));
@@ -1146,7 +730,8 @@ function frame(nowMs) {
     const n = Math.ceil(state.countdown);
     if (n !== state.countdownShown && n > 0) {
       state.countdownShown = n;
-      setCountdown(String(n), false, now);
+      hud.setCountdown(String(n), false, now);
+      audio.countdownTone(false);
     }
     if (state.countdown <= 0) {
       state.mode = 'racing';
@@ -1154,11 +739,12 @@ function frame(nowMs) {
       state.raceTime = 0;
       player.lapStartTime = 0;
       state.countdownShown = 0;
-      setCountdown('GO!', true, now);
+      hud.setCountdown('GO!', true, now);
+      audio.countdownTone(true);
     }
   } else if (state.mode === 'racing') {
     // Sub-step physics so slow frames still simulate real time cleanly.
-    const input = readInput();
+    const input = frameInput;
     let remaining = dt;
     let guard = 0;
     while (remaining > 0.0001 && guard < 60 && state.mode === 'racing') {
@@ -1169,13 +755,24 @@ function frame(nowMs) {
     }
   }
 
-  if (state.countdownHideAt > 0 && now > state.countdownHideAt) hideCountdown();
-  if (state.toastUntil > 0 && now > state.toastUntil) hideToast();
+  if (state.countdownHideAt > 0 && now > state.countdownHideAt) hud.hideCountdown();
+  if (state.toastUntil > 0 && now > state.toastUntil) hud.hideToast();
 
   if (state.mode === 'finished' && !state.finishShown && now >= state.finishRevealAt) {
     state.finishShown = true;
-    setOverlay(dom.finishOverlay, true);
+    hud.setOverlay(dom.finishOverlay, true);
   }
+
+  // online racers: sync 3D cars from network data and share our state
+  online.tick(dt, now, state.wet, {
+    s: player.s,
+    lat: player.lateral,
+    sp: Math.abs(player.vLong),
+    lap: player.lapsDone,
+    fin: player.finished,
+    ft: player.finishTime,
+    prog: player.lapsDone * track.length + player.s,
+  });
 
   // car animation (wheels, body roll, brake lights, beam flicker)
   const p = player;
@@ -1207,9 +804,9 @@ function frame(nowMs) {
 
   // camera
   if (state.mode === 'intro') {
-    updateIntroCamera(now);
+    chaseCam.updateIntro(now);
   } else {
-    updateChaseCamera(dt);
+    chaseCam.update(dt);
   }
 
   // environment
@@ -1222,7 +819,36 @@ function frame(nowMs) {
   gradePass.uniforms.uTime.value = now;
   gradePass.uniforms.uGrade.value = state.grade;
 
-  updateHud(dt);
+  hud.updateHud(dt);
+  minimap.draw(now, { player, rival, remotes, paintOf: (id) => findPaint(id).swatch });
+
+  // procedural sound: engine, tire drift, rain, countdown and UI
+  let audioRpm = state.hudRpm;
+  let audioLoad = 0;
+  if (state.mode === 'racing') {
+    audioLoad = frameInput.throttle;
+  } else if (state.mode === 'countdown') {
+    audioRpm = 1.0 + frameInput.throttle * 4.4; // rev the engine on the grid
+    audioLoad = frameInput.throttle;
+  } else if (state.mode === 'finished') {
+    audioRpm = 0.95;
+  }
+  let drift = 0;
+  if (state.mode === 'racing') {
+    const speedNow = Math.abs(p.vLong);
+    drift = clamp((Math.abs(p.vLat) - 0.9) / 5.0, 0, 1) * clamp(speedNow / 9, 0, 1);
+    if (frameInput.handbrake && speedNow > 2) drift = Math.max(drift, 0.8);
+  }
+  audio.update(dt, {
+    rpm: audioRpm,
+    load: audioLoad,
+    drift,
+    wet: state.wet,
+    engineOn: state.mode === 'racing' || state.mode === 'countdown' || state.mode === 'finished',
+  });
+
+  online.updateChip(dt);
+
   composer.render();
 
   if (firstFrame) {
@@ -1237,8 +863,21 @@ window.__midnightMile = {
   },
   track,
   startRace,
-  setRain,
-  setGrade,
+  setRain: hud.setRain,
+  setGrade: hud.setGrade,
+  setCar,
+  setPaint,
+  audio,
+  mp,
+  get remotes() {
+    return remotes;
+  },
+  get selectedCarId() {
+    return selectedCarId;
+  },
+  get selectedPaintId() {
+    return selectedPaintId;
+  },
   post: { bloomPass, gradePass, composer },
   renderer,
   scene,
@@ -1248,6 +887,12 @@ window.__midnightMile = {
   },
   get rival() {
     return rival;
+  },
+  get playerCar() {
+    return playerCar;
+  },
+  get rivalCar() {
+    return rivalCar;
   },
 };
 
