@@ -52,12 +52,16 @@ export function createPhysics({ track, state, player, rival, getRemotes, roadHal
     // +x is the driver's LEFT when the car faces +z, so a positive yaw rate
     // turns left. input.steer is +1 for right (D / ArrowRight) and -1 for
     // left (A / ArrowLeft), so the yaw rate takes the opposite sign.
+    // The car turns from walking pace, and the yaw rate falls with speed so
+    // full lock at top speed is calm. Normal steering is a grip turn: the
+    // nose follows the front wheels and the car does not slide. Only the
+    // handbrake (Space) drops the grip and lets the rear drift.
     const sp = Math.abs(vLong);
-    const steerFactor = Math.min(1, sp / 7.0) * (1 - Math.min(1, sp / maxSpeed) * 0.44) * (handbrake ? 1.28 : 1.0);
-    const yawRate = -input.steer * 2.15 * spec.steer * steerFactor * (vLong >= 0 ? 1 : -1);
+    const steerFactor = Math.min(1, sp / 3.5) * (1 - Math.min(1, sp / maxSpeed) * 0.66) * (handbrake ? 1.25 : 1.0);
+    const yawRate = -input.steer * 1.05 * spec.steer * steerFactor * (vLong >= 0 ? 1 : -1);
     p.yaw += yawRate * dt;
 
-    // --- keep world velocity so the rear can slide -----------------
+    // --- velocity follows the nose strongly (handbrake: rear slides) --
     let wx = fx * vLong + rx * vLat;
     let wz = fz * vLong + rz * vLat;
 
@@ -67,7 +71,7 @@ export function createPhysics({ track, state, player, rival, getRemotes, roadHal
     rz = -Math.sin(p.yaw);
     const nLong = wx * fx + wz * fz;
     let nLat = wx * rx + wz * rz;
-    const grip = handbrake ? 1.3 : spec.grip;
+    const grip = handbrake ? 1.3 : spec.grip * 2.3;
     nLat *= Math.exp(-grip * dt);
 
     p.vx = fx * nLong + rx * nLat;
